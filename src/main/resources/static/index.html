@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LangChain4j Chat</title>
+  <style>
+    :root { --bg:#f5f6f8; --card:#fff; --text:#1c1e21; --muted:#6b7280;
+            --user:#2563eb; --user-text:#fff; --bot:#e8eaee; --border:#d8dbe0; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#121316; --card:#1b1d22; --text:#e6e8eb; --muted:#9aa0a6;
+              --user:#3b82f6; --user-text:#fff; --bot:#2a2d34; --border:#33363d; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text);
+           display:flex; justify-content:center; padding:16px; }
+    .app { width:100%; max-width:720px; height:calc(100vh - 32px); display:flex; flex-direction:column;
+           background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+    header { padding:14px 16px; border-bottom:1px solid var(--border);
+             display:flex; justify-content:space-between; align-items:center; }
+    header h1 { font-size:1rem; margin:0; }
+    header a { font-size:.85rem; color:var(--muted); }
+    #messages { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+    .msg { max-width:80%; padding:10px 14px; border-radius:14px; white-space:pre-wrap; line-height:1.45; }
+    .user { align-self:flex-end; background:var(--user); color:var(--user-text); }
+    .bot  { align-self:flex-start; background:var(--bot); }
+    .markdown p { margin:0 0 .75em; }
+    .markdown p:last-child { margin-bottom:0; }
+    .markdown ul, .markdown ol { margin:.25em 0 .75em; padding-left:1.5em; }
+    .markdown .table-wrap { max-width:100%; overflow-x:auto; margin:.5em 0; }
+    .markdown table { border-collapse:collapse; width:100%; font-size:.9em; }
+    .markdown th, .markdown td { border:1px solid var(--border); padding:6px 8px; text-align:left; }
+    .markdown th { font-weight:600; }
+    .markdown pre { overflow-x:auto; padding:10px; border-radius:8px; background:var(--bg);
+                    white-space:pre; }
+    .markdown :not(pre) > code { font-family:ui-monospace, monospace; padding:2px 4px;
+                                  border-radius:4px; background:var(--bg); }
+    .markdown pre code { font-family:ui-monospace, monospace; }
+    .markdown a { color:var(--user); }
+    .error { color:#dc2626; }
+    .hint { color:var(--muted); text-align:center; margin-top:20px; }
+    form { display:flex; gap:8px; padding:12px; border-top:1px solid var(--border); }
+    input { flex:1; padding:10px 12px; border:1px solid var(--border); border-radius:8px;
+            background:var(--bg); color:var(--text); font-size:1rem; }
+    button { padding:10px 18px; border:0; border-radius:8px; background:var(--user);
+             color:var(--user-text); font-size:1rem; cursor:pointer; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>LangChain4j Chat</h1>
+      <a href="/swagger-ui.html" target="_blank">API docs</a>
+    </header>
+    <div id="messages"><div class="hint">Ask something to get started.</div></div>
+    <form id="form">
+      <input id="input" type="text" placeholder="Type your message..." autocomplete="off" autofocus>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </div>
+
+  <script>
+    const form = document.getElementById('form');
+    const input = document.getElementById('input');
+    const send = document.getElementById('send');
+    const messages = document.getElementById('messages');
+
+    function addMessage(text, cls) {
+      const hint = messages.querySelector('.hint');
+      if (hint) hint.remove();
+      const div = document.createElement('div');
+      div.className = 'msg ' + cls;
+      div.textContent = text;           // textContent avoids HTML injection
+      messages.appendChild(div);
+      messages.scrollTop = messages.scrollHeight;
+      return div;
+    }
+
+    function appendInlineMarkdown(parent, text) {
+      const tokenPattern = /(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_)/g;
+      let lastIndex = 0;
+      let match;
+
+      while ((match = tokenPattern.exec(text)) !== null) {
+        parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
+        let element;
+        if (match[2] !== undefined) {
+          element = document.createElement('a');
+          element.href = match[3];
+          element.target = '_blank';
+          element.rel = 'noopener noreferrer';
+          element.textContent = match[2];
+        } else if (match[4] !== undefined) {
+          element = document.createElement('code');
+          element.textContent = match[4];
+        } else {
+          const content = match[5] ?? match[6] ?? match[7] ?? match[8] ?? match[9];
+          const tag = match[5] !== undefined || match[6] !== undefined ? 'strong'
+            : match[7] !== undefined ? 'del' : 'em';
+          element = document.createElement(tag);
+          element.textContent = content;
+        }
+        parent.append(element);
+        lastIndex = tokenPattern.lastIndex;
+      }
+
+      parent.append(document.createTextNode(text.slice(lastIndex)));
+    }
+
+    function getTableCells(line) {
+      const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+      return trimmed.split('|').map(cell => cell.trim());
+    }
+
+    function isTableSeparator(line) {
+      const cells = getTableCells(line);
+      return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+    }
+
+    function isTableStart(lines, index) {
+      return index + 1 < lines.length
+        && lines[index].includes('|')
+        && isTableSeparator(lines[index + 1]);
+    }
+
+    function renderMarkdown(container, markdown) {
+      container.replaceChildren();
+      container.classList.add('markdown');
+      const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+      let index = 0;
+
+      while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) {
+          index++;
+          continue;
+        }
+
+        const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+        if (fence) {
+          const fenceCharacter = fence[1][0];
+          const fenceLength = fence[1].length;
+          const closingFence = new RegExp(`^ {0,3}${fenceCharacter === '`' ? '`' : '~'}{${fenceLength},}\\s*$`);
+          index++;
+          const codeLines = [];
+          while (index < lines.length && !closingFence.test(lines[index])) {
+            codeLines.push(lines[index++]);
+          }
+          if (index < lines.length) index++;
+          const pre = document.createElement('pre');
+          const code = document.createElement('code');
+          code.textContent = codeLines.join('\n');
+          pre.append(code);
+          container.append(pre);
+          continue;
+        }
+
+        if (isTableStart(lines, index)) {
+          const headers = getTableCells(lines[index]);
+          const alignments = getTableCells(lines[index + 1]).map(cell =>
+            cell.startsWith(':') && cell.endsWith(':') ? 'center'
+              : cell.endsWith(':') ? 'right' : 'left');
+          const table = document.createElement('table');
+          const thead = document.createElement('thead');
+          const headerRow = document.createElement('tr');
+          headers.forEach((text, column) => {
+            const th = document.createElement('th');
+            th.style.textAlign = alignments[column] ?? 'left';
+            appendInlineMarkdown(th, text);
+            headerRow.append(th);
+          });
+          thead.append(headerRow);
+          table.append(thead);
+
+          const tbody = document.createElement('tbody');
+          index += 2;
+          while (index < lines.length && lines[index].includes('|') && lines[index].trim()) {
+            const cells = getTableCells(lines[index]);
+            const row = document.createElement('tr');
+            headers.forEach((_, column) => {
+              const td = document.createElement('td');
+              td.style.textAlign = alignments[column] ?? 'left';
+              appendInlineMarkdown(td, cells[column] ?? '');
+              row.append(td);
+            });
+            tbody.append(row);
+            index++;
+          }
+          table.append(tbody);
+          const wrapper = document.createElement('div');
+          wrapper.className = 'table-wrap';
+          wrapper.append(table);
+          container.append(wrapper);
+          continue;
+        }
+
+        const heading = line.match(/^(#{1,6})\s+(.+)$/);
+        if (heading) {
+          const element = document.createElement(`h${heading[1].length}`);
+          appendInlineMarkdown(element, heading[2]);
+          container.append(element);
+          index++;
+          continue;
+        }
+
+        const listItem = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.+)$/);
+        if (listItem) {
+          const ordered = listItem[2] !== undefined;
+          const list = document.createElement(ordered ? 'ol' : 'ul');
+          while (index < lines.length) {
+            const item = lines[index].match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.+)$/);
+            if (!item || (item[2] !== undefined) !== ordered) break;
+            const li = document.createElement('li');
+            appendInlineMarkdown(li, item[3]);
+            list.append(li);
+            index++;
+          }
+          container.append(list);
+          continue;
+        }
+
+        const paragraphLines = [];
+        while (index < lines.length && lines[index].trim()
+            && !/^ {0,3}(?:`{3,}|~{3,})/.test(lines[index])
+            && !isTableStart(lines, index)
+            && !/^#{1,6}\s+/.test(lines[index])
+            && !/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[index])) {
+          paragraphLines.push(lines[index++].trim());
+        }
+        const paragraph = document.createElement('p');
+        appendInlineMarkdown(paragraph, paragraphLines.join(' '));
+        container.append(paragraph);
+      }
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+
+      addMessage(text, 'user');
+      input.value = '';
+      send.disabled = true;
+      const pending = addMessage('Thinking...', 'bot');
+
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text })
+        });
+        const data = await res.json();
+        renderMarkdown(pending, data.reply);
+        if (!res.ok) pending.classList.add('error');
+      } catch (err) {
+        pending.textContent = 'Request failed: ' + err.message;
+        pending.classList.add('error');
+      } finally {
+        send.disabled = false;
+        input.focus();
+      }
+    });
+  </script>
+</body>
+</html>
