@@ -37,7 +37,8 @@ public class ChatController {
     }
 
     @GetMapping("/chat")
-    public String chatGet(@RequestParam(defaultValue = "Say hello in one sentence.") String message) {
+    public String chatGet(
+            @RequestParam(name = "message", defaultValue = "Say hello in one sentence.") String message) {
         return chatModel.chat(message);
     }
 }
