@@ -1,7 +1,10 @@
 package com.example.demo;
 
+import java.util.UUID;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -15,25 +18,40 @@ import dev.langchain4j.model.chat.ChatModel;
 @RequestMapping("/api")
 public class ChatController {
 
-    // Provided automatically by the LangChain4j Spring Boot starter
     private final ChatModel chatModel;
+    private final ConversationService conversationService;
 
-    public ChatController(ChatModel chatModel) {
+    public ChatController(ChatModel chatModel, ConversationService conversationService) {
         this.chatModel = chatModel;
+        this.conversationService = conversationService;
     }
 
     @PostMapping("/chat")
     public ResponseEntity<?> chat(@RequestBody ChatRequest request) {
         if (request.message() == null || request.message().isBlank()) {
-            return ResponseEntity.badRequest().body(new ChatResponse("Message must not be empty."));
+            return ResponseEntity.badRequest().body(new ChatResponse("Message must not be empty.",
+                    request.conversationId()));
         }
+        if (request.conversationId() != null && request.conversationId().length() > 100) {
+            return ResponseEntity.badRequest().body(new ChatResponse("Conversation ID must not exceed 100 characters.",
+                    null));
+        }
+        String conversationId = request.conversationId() == null || request.conversationId().isBlank()
+                ? UUID.randomUUID().toString()
+                : request.conversationId();
         try {
-            String response = chatModel.chat(request.message());
-            return ResponseEntity.ok(new ChatResponse(response));
+            String response = conversationService.chat(conversationId, request.message());
+            return ResponseEntity.ok(new ChatResponse(response, conversationId));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                    .body(new ChatResponse("LLM call failed: " + e.getMessage()));
+                    .body(new ChatResponse("LLM call failed: " + e.getMessage(), conversationId));
         }
+    }
+
+    @DeleteMapping("/chat")
+    public ResponseEntity<Void> clearConversation(@RequestParam String conversationId) {
+        conversationService.clear(conversationId);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/chat")

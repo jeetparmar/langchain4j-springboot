@@ -51,7 +51,10 @@
   <div class="app">
     <header>
       <h1>LangChain4j Chat</h1>
-      <a href="/swagger-ui.html" target="_blank">API docs</a>
+      <div>
+        <button id="new-chat" type="button">New chat</button>
+        <a href="/swagger-ui.html" target="_blank">API docs</a>
+      </div>
     </header>
     <div id="messages"><div class="hint">Ask something to get started.</div></div>
     <form id="form">
@@ -64,7 +67,10 @@
     const form = document.getElementById('form');
     const input = document.getElementById('input');
     const send = document.getElementById('send');
+    const newChat = document.getElementById('new-chat');
     const messages = document.getElementById('messages');
+    let conversationId = sessionStorage.getItem('conversationId') || crypto.randomUUID();
+    sessionStorage.setItem('conversationId', conversationId);
 
     function addMessage(text, cls) {
       const hint = messages.querySelector('.hint');
@@ -234,6 +240,32 @@
       }
     }
 
+    newChat.addEventListener('click', async () => {
+      newChat.disabled = true;
+      send.disabled = true;
+      try {
+        const response = await fetch(`/api/chat?conversationId=${encodeURIComponent(conversationId)}`, {
+          method: 'DELETE'
+        });
+        if (!response.ok) {
+          throw new Error(`Server returned ${response.status}`);
+        }
+        conversationId = crypto.randomUUID();
+        sessionStorage.setItem('conversationId', conversationId);
+        messages.replaceChildren();
+        const hint = document.createElement('div');
+        hint.className = 'hint';
+        hint.textContent = 'Ask something to get started.';
+        messages.append(hint);
+        input.focus();
+      } catch (err) {
+        addMessage('Could not start a new chat: ' + err.message, 'bot error');
+      } finally {
+        newChat.disabled = false;
+        send.disabled = false;
+      }
+    });
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const text = input.value.trim();
@@ -242,15 +274,20 @@
       addMessage(text, 'user');
       input.value = '';
       send.disabled = true;
+      newChat.disabled = true;
       const pending = addMessage('Thinking...', 'bot');
 
       try {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text })
+          body: JSON.stringify({ message: text, conversationId })
         });
         const data = await res.json();
+        if (data.conversationId) {
+          conversationId = data.conversationId;
+          sessionStorage.setItem('conversationId', conversationId);
+        }
         renderMarkdown(pending, data.reply);
         if (!res.ok) pending.classList.add('error');
       } catch (err) {
@@ -258,6 +295,7 @@
         pending.classList.add('error');
       } finally {
         send.disabled = false;
+        newChat.disabled = false;
         input.focus();
       }
     });

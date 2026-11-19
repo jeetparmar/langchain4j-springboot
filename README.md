@@ -29,7 +29,12 @@ try the API interactively. The generated OpenAPI document is available at
 # JSON (used by the UI)
 curl -X POST http://localhost:8080/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"message":"What is Spring Boot?"}'
+  -d '{"message":"What is Spring Boot?","conversationId":"my-conversation"}'
+
+# Continue the same conversation by reusing its conversationId
+curl -X POST http://localhost:8080/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"What did I just ask?","conversationId":"my-conversation"}'
 
 # Quick GET
 curl "http://localhost:8080/api/chat?message=Hello"
@@ -37,9 +42,10 @@ curl "http://localhost:8080/api/chat?message=Hello"
 
 ## How it works
 - Groq's API is OpenAI-compatible, so `langchain4j-open-ai-spring-boot-starter` is reused with `base-url` set to `https://api.groq.com/openai/v1`.
-- The starter registers a `ChatModel` bean from `application.properties`; `ChatController` injects it.
+- The starter registers a `ChatModel` bean from `application.properties`; `ConversationService` uses it with LangChain4j's `MessageWindowChatMemory`.
 - `springdoc-openapi-starter-webmvc-ui` generates the OpenAPI spec and Swagger UI automatically from the controller.
 - `src/main/resources/static/index.html` is a single-file chat page served by Spring Boot and calls `POST /api/chat`.
+- Each conversation keeps up to 20 messages in memory. The web page stores its conversation ID per browser tab; use **New chat** to clear it. Memory is lost when the application restarts.
 
 ## Project layout
 ```
@@ -47,6 +53,7 @@ src/main
 ├── java/com/example/demo/
 │   ├── DemoApplication.java
 │   ├── ChatController.java
+│   ├── ConversationService.java
 │   ├── ChatRequest.java
 │   └── ChatResponse.java
 └── resources/
@@ -56,7 +63,6 @@ src/main
 
 ## Notes
 - The model name is set in `application.properties`; Groq's available models change, see https://console.groq.com/docs/models.
-- This UI has no conversation memory: each message is sent independently. Memory needs an AI Service with `ChatMemory`.
 - There's no authentication, so don't expose it publicly with your API key attached.
 
 Requires Java 25+ (the latest LTS release).
