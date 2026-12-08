@@ -50,7 +50,7 @@ curl "http://localhost:8080/api/chat?message=Hello"
 ## Project layout
 ```
 src/main
-├── java/com/example/demo/
+├── java/com/example/langchain4jspringboot/
 │   ├── DemoApplication.java
 │   ├── ChatController.java
 │   ├── ConversationService.java
